@@ -28,6 +28,7 @@
 #define KERNEL_W0 SEISMIC_EXPERT_GATE
 #define KERNEL_W1 SEISMIC_EXPERT_UP
 #include "lib/core/activation.glsl"
+#define PACKETS_CONFIG_STAGED_TABLES 1
 #include "lib/routed/routed.glsl"
 
 #define ROUTED_GATE_UP_PRODUCT SEISMIC_RESULT_0_OUT
@@ -37,7 +38,7 @@
 #define ROUTED_GATE_UP_SOURCE_ROWS SEISMIC_DIM_XS
 #include "lib/routed/gate_up.glsl"
 
-void routed_gate_up_choice() { routed_gate_up_rows(gl_WorkGroupID.y, 0ul, 0ul, 1u, 1u); }
+void routed_gate_up_choice() { packets_stage_tables(); routed_gate_up_rows(gl_WorkGroupID.y, 0ul, 0ul, 1u, 1u); }
 
 void routed_gate_up_gather() {
     const uint per_group = SEISMIC_TUNE_SIMDGROUPS * SEISMIC_TUNE_ROWS * (32u / SEISMIC_TUNE_LANES);
@@ -50,6 +51,6 @@ void routed_gate_up_gather() {
         SEISMIC_PTR(SEISMIC_BUFFER_SCRATCH_GATHER_GRID));
 }
 
-void routed_gate_up_gathered2() { routed_gate_up_gathered_bounded(2u); }
-void routed_gate_up_gathered4() { routed_gate_up_gathered_bounded(4u); }
-void routed_gate_up_gathered8() { routed_gate_up_gathered_bounded(8u); }
+void routed_gate_up_gathered2() { packets_stage_tables(); routed_gate_up_gathered_bounded(2u); }
+void routed_gate_up_gathered4() { packets_stage_tables(); routed_gate_up_gathered_bounded(4u); }
+void routed_gate_up_gathered8() { packets_stage_tables(); routed_gate_up_gathered_bounded(8u); }

@@ -32,9 +32,11 @@ fn kernels() -> &'static CheckedModule {
 
 /// The suffixes of a Vulkan projection's launches that decode its weights:
 /// `dense`'s GEMVs and GEMMs, `routed`'s grouped GEMMs (`expand`, `down`).
-const DECODING: [&str; 13] = [
+const DECODING: [&str; 22] = [
     "gemv1", "gemv2", "gemv4", "gemv8", "gemm", "ordered_gemv", "ordered_gemv1", "ordered_gemv2",
     "ordered_gemv4", "ordered_gemv8", "ordered_gemm", "expand", "down",
+    "choice", "choice2", "choice4", "choice8", "summed", "project",
+    "gathered2", "gathered4", "gathered8",
 ];
 
 /// The parameter prefix a native source line binds a packet decoder

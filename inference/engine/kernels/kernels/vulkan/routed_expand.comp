@@ -22,6 +22,7 @@
 #define KERNEL_W2 SEISMIC_SHARED_GATE
 #define KERNEL_W3 SEISMIC_SHARED_UP
 #include "lib/core/activation.glsl"
+#define PACKETS_CONFIG_STAGED_TABLES 1
 #include "lib/routed/routed.glsl"
 
 #if ELEMENT_KIND(SEISMIC_ELEMENT_A) != ELEMENT_BF16 && ELEMENT_KIND(SEISMIC_ELEMENT_A) != ELEMENT_F16
@@ -110,10 +111,10 @@ void routed_expand_choice_bounded(const uint maxm) {
         routed_expand_shared(maxm);
 }
 
-void routed_expand_choice() { routed_expand_choice_bounded(1u); }
-void routed_expand_choice2() { routed_expand_choice_bounded(2u); }
-void routed_expand_choice4() { routed_expand_choice_bounded(4u); }
-void routed_expand_choice8() { routed_expand_choice_bounded(8u); }
+void routed_expand_choice() { packets_stage_tables(); routed_expand_choice_bounded(1u); }
+void routed_expand_choice2() { packets_stage_tables(); routed_expand_choice_bounded(2u); }
+void routed_expand_choice4() { packets_stage_tables(); routed_expand_choice_bounded(4u); }
+void routed_expand_choice8() { packets_stage_tables(); routed_expand_choice_bounded(8u); }
 
 void routed_expand_gather() {
     const uint max_n = uint(SEISMIC_DIM_F) > uint(SEISMIC_DIM_S) ? uint(SEISMIC_DIM_F) : uint(SEISMIC_DIM_S);
@@ -167,6 +168,6 @@ void routed_expand_gathered_bounded(const uint maxm) {
     }
 }
 
-void routed_expand_gathered2() { routed_expand_gathered_bounded(2u); }
-void routed_expand_gathered4() { routed_expand_gathered_bounded(4u); }
-void routed_expand_gathered8() { routed_expand_gathered_bounded(8u); }
+void routed_expand_gathered2() { packets_stage_tables(); routed_expand_gathered_bounded(2u); }
+void routed_expand_gathered4() { packets_stage_tables(); routed_expand_gathered_bounded(4u); }
+void routed_expand_gathered8() { packets_stage_tables(); routed_expand_gathered_bounded(8u); }
