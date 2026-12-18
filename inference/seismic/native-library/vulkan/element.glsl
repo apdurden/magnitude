@@ -58,6 +58,7 @@ layout(buffer_reference, scalar, buffer_reference_align = 2) readonly buffer ele
 layout(buffer_reference, scalar, buffer_reference_align = 4) readonly buffer element_detail_ro_u32 { uint v; };
 layout(buffer_reference, scalar, buffer_reference_align = 8) readonly buffer element_detail_ro_u64 { uint64_t v; };
 layout(buffer_reference, scalar, buffer_reference_align = 8) readonly buffer element_detail_ro_uvec2 { uvec2 v; };
+layout(buffer_reference, scalar, buffer_reference_align = 4) readonly buffer element_detail_ro_uvec3 { uvec3 v; };
 layout(buffer_reference, scalar, buffer_reference_align = 16) readonly buffer element_detail_ro_uvec4 { uvec4 v; };
 layout(buffer_reference, scalar, buffer_reference_align = 4) readonly buffer element_detail_ro_f32 { float v; };
 layout(buffer_reference, scalar, buffer_reference_align = 16) readonly buffer element_detail_ro_vec4 { vec4 v; };
@@ -69,6 +70,7 @@ uint element_u32_at(uint64_t address) { return element_detail_ro_u32(address).v;
 int element_i32_at(uint64_t address) { return int(element_detail_ro_u32(address).v); }
 uint64_t element_u64_at(uint64_t address) { return element_detail_ro_u64(address).v; }
 uvec2 element_uvec2_at(uint64_t address) { return element_detail_ro_uvec2(address).v; }
+uvec3 element_uvec3_at(uint64_t address) { return element_detail_ro_uvec3(address).v; }
 uvec4 element_uvec4_at(uint64_t address) { return element_detail_ro_uvec4(address).v; }
 float element_f32_at(uint64_t address) { return element_detail_ro_f32(address).v; }
 vec4 element_vec4_at(uint64_t address) { return element_detail_ro_vec4(address).v; }

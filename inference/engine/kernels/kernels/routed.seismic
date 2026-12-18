@@ -832,7 +832,7 @@ projection routed for vulkan:
     params (SIMDGROUPS in [2, 4, 8] default greatest where SIMDGROUPS * 32 <= device.max_group_threads and (SIMDGROUPS == 2 or ceil_div(most(W, N), SIMDGROUPS) * (K + SHARED) >= 2 * device.units) for choice | summed,
         ROWS in [1, 2, 4] default 1 for choice | summed,
         form GATHERED in [0, 1] default 1 for choice | summed,
-        arithmetic LANES in [16, 32] default 16 for choice,
+        arithmetic LANES in [8, 16, 32] default least where LANES == 16 or (LANES == 8 and most(W, WIDTH) <= 1024) reference 16 for choice,
         arithmetic LANES in [8, 16, 32] default least where LANES == 32 or most(W, WIDTH) / (32 * LANES) <= 4 reference 32 for summed,
         TILE_M in [32, 64, 128] default 32 for grouped, TILE_N in [128, 64] default 128 for grouped,
         SUB_N in [32, 64] default 32 for grouped,
@@ -899,7 +899,7 @@ projection routed for vulkan:
         threads_per_threadgroup (32 * SIMDGROUPS, 1, 1)
         shared_bytes (CHOICE_SHARED)
     launch summed for summed when SHARED == 0 and (GATHERED == 0 or M <= 1 or M > VERIFY_ROWS):
-        threadgroups (SUMMED_GROUPS, M, 1)
+        threadgroups (SUMMED_GROUPS, M * K, 1)
         threads_per_threadgroup (32 * SIMDGROUPS, 1, 1)
         shared_bytes (SUMMED_SHARED)
     launch project for summed when SHARED == 1 and (GATHERED == 0 or M <= 1 or M > VERIFY_ROWS):
@@ -2300,10 +2300,8 @@ native routed_down for vulkan from "vulkan/routed_down.comp":
     static (H, K, F)
     records (expert_down, tier_down)
     project routed summed (expert_down)
-    scratch projected bytes (M * K * H * 2) when GATHERED == 1 and M >= 2 and M <= VERIFY_ROWS
-    launch routed_down_combine when GATHERED == 1 and M >= 2 and M <= VERIFY_ROWS:
-        threadgroups (ceil_div(H, 256), M, 1)
-        threads_per_threadgroup (256, 1, 1)
+    scratch projected bytes (M * K * H * 2)
+    scratch arrivals bytes (M * ceil_div(H, SIMDGROUPS * ROWS * 32 / LANES) * 4) sync
 
 # CPU: work item (x, m) owns ROWS output channels of row m: the choices'
 # weighted projections in slot order.

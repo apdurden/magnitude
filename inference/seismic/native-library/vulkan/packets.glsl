@@ -1295,7 +1295,7 @@ packets_packet packets_load(const int kind, uint64_t row, packets_rows16 geometr
 #endif
 #if PACKETS_DETAIL_ANY(SEISMIC_AXIS_CODE_LOW_BITS, 24)
     if (low == 24u)
-        packet.low = uvec4(element_u32_at(codes), element_u32_at(codes + 4ul), element_u32_at(codes + 8ul), 0u);
+        packet.low = uvec4(element_uvec3_at(codes), 0u);
 #endif
     // Grid entries of 8-bit whole bytes are one word a packet, never an
     // 8-bit plane's codes; the rest of grid entries is HIGH bits each, 4 HIGH

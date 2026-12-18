@@ -38,6 +38,33 @@ void routed_down_put(const uint64_t m, const uint64_t n, const float selected) {
 }
 
 #ifdef ROUTED_PROJECTED_BASE
+float routed_down_projected1(const uint64_t m, const uint64_t k, const uint64_t n) {
+#ifdef ROUTED_PROJECTED_COHERENT
+    const uint16_t raw = routed_down_coherent_u16(
+        ROUTED_PROJECTED_BASE + ROUTED_PROJECTED_INDEX(m, k, n) * 2ul).v;
+    return (ACTIVATION_A == ELEMENT_BF16) ? seismic_bf16_to_f32(raw) : seismic_f16_to_f32(raw);
+#else
+    return element_at(ACTIVATION_A, ROUTED_PROJECTED_BASE, ROUTED_PROJECTED_INDEX(m, k, n));
+#endif
+}
+
+// One channel `n` of row `m`, weighted in slot order (uniform-safe: no
+// subgroup shuffle so arbitrary spans of `c < span` work convergently).
+void routed_down_join_channel(const uint64_t m, const uint64_t n, const bool answered, const uint64_t slot) {
+    const uint64_t weight_row = routed_down_weight_row(m);
+    const uint64_t weight_step = SEISMIC_WEIGHTS_STRIDE_1 * 4ul;
+    float selected = 0.0;
+    for (uint k = 0u; k < uint(SEISMIC_DIM_K); ++k) {
+        const float weight = element_f32_at(weight_row + uint64_t(k) * weight_step);
+        const float projected = routed_down_projected1(m, uint64_t(k), n);
+        selected = routed_down_term_weighted(selected, weight, projected);
+    }
+#ifdef ROUTED_SITED
+    selected = routed_sited(selected, answered, slot, m, n);
+#endif
+    routed_down_put(m, n, selected);
+}
+
 // Channel n of row m over the includer's published projections, in A (slot
 // k at ROUTED_PROJECTED_INDEX(m, k, n) of ROUTED_PROJECTED_BASE), the CPU's
 // answer `answered` of flight slot `slot`: invocation (n, m) of a workgroup
