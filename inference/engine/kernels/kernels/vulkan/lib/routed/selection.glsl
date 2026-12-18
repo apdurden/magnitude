@@ -24,13 +24,13 @@ void select_select_row(uint64_t logits_base, uint64_t row, bool live) {
     select_rank_at(logits_base, bias_base, bias_stride,
         int(SEISMIC_PARAM_SCORE), row, chosen, winners);
     float denominator = 0.0;
-    for (uint slot = 0u; slot < SELECT_K; ++slot)
+    [[unroll]] for (uint slot = 0u; slot < SELECT_K; ++slot)
         denominator += chosen[slot];
     if (live && lane == 0u) {
         const int normalization = int(SEISMIC_PARAM_NORMALIZATION);
         const float scale = element_word_f32(SEISMIC_PARAM_SCALE);
         const float epsilon = element_word_f32(SEISMIC_PARAM_NORMALIZATION_EPSILON);
-        for (uint slot = 0u; slot < SELECT_K; ++slot) {
+        [[unroll]] for (uint slot = 0u; slot < SELECT_K; ++slot) {
             float weight = select_normalized(normalization, chosen[slot], denominator, epsilon) * scale;
             if (SEISMIC_DIM_ES != 0ul)
                 weight = weight * element_f32_at(SEISMIC_PTR(SEISMIC_BUFFER_EXPERT_SCALE)
