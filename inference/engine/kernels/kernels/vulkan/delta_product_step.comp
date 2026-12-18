@@ -1,17 +1,71 @@
 // delta_product_step (decode, MTP verify and small row classes): the
-// row-sequential Gated DeltaProduct (GDP) rule with its preparation fused.
-// Mirrors `vulkan/gated_delta_step.comp` over `lib/recurrent/delta_product.glsl`.
+// row-sequential Gated DeltaProduct (GDP) rule with its preparation and
+// GateBeforeNorm output gating fused via device-scope `arrivals` (mirroring
+// `cuda/delta_product_step.cu`).
+layout(buffer_reference, scalar, buffer_reference_align = 2) buffer dp_coherent_u16 { devicecoherent uint16_t v; };
+layout(buffer_reference, scalar, buffer_reference_align = 4) buffer dp_coherent_f32 { devicecoherent float v; };
+layout(buffer_reference, scalar, buffer_reference_align = 4) buffer dp_arrival_u32 { devicecoherent uint v; };
+
 #define KERNEL_A SEISMIC_ELEMENT_A
+#include "lib/core/activation.glsl"
+#define DP_MIXED_PUT(mixed_base, idx, val)                                                                             \
+    do {                                                                                                               \
+        if (ACTIVATION_A == ELEMENT_F32) {                                                                             \
+            dp_coherent_f32((mixed_base) + (idx) * 4ul).v = (val);                                                     \
+        } else {                                                                                                       \
+            const uint16_t packed =                                                                                    \
+                (ACTIVATION_A == ELEMENT_BF16) ? seismic_f32_to_bf16(val) : seismic_f32_to_f16(val);                   \
+            dp_coherent_u16((mixed_base) + (idx) * 2ul).v = packed;                                                    \
+        }                                                                                                              \
+    } while (false)
+
+float dp_mixed_load_coherent(uint64_t mixed_base, uint64_t idx) {
+    if (ACTIVATION_A == ELEMENT_F32)
+        return dp_coherent_f32(mixed_base + idx * 4ul).v;
+    const uint16_t raw = dp_coherent_u16(mixed_base + idx * 2ul).v;
+    return (ACTIVATION_A == ELEMENT_BF16) ? seismic_bf16_to_f32(raw) : seismic_f16_to_f32(raw);
+}
+#define DP_MIXED_AT(mixed_base, idx) dp_mixed_load_coherent((mixed_base), (idx))
+
 #include "lib/recurrent/delta_product.glsl"
 
 #if SEISMIC_TUNE_ROWS > DP_MAX_ROWS
 #error "delta_product_step holds at most DP_MAX_ROWS state rows per subgroup"
 #endif
 
+#define DP_ARRIVE_LAST(counter_expr, expected_expr, out_is_last)                                                       \
+    bool out_is_last;                                                                                                  \
+    do {                                                                                                               \
+        const uint64_t dp_arrive_counter = (counter_expr);                                                             \
+        const uint dp_arrive_expected = (expected_expr);                                                               \
+        memoryBarrier(gl_ScopeDevice, gl_StorageSemanticsBuffer,                                                       \
+            gl_SemanticsRelease | gl_SemanticsMakeAvailable);                                                          \
+        barrier();                                                                                                     \
+        if (SEISMIC_THREAD == 0u) {                                                                                    \
+            const uint ticket = atomicAdd(dp_arrival_u32(dp_arrive_counter).v, 1u,                                     \
+                gl_ScopeDevice, gl_StorageSemanticsBuffer, gl_SemanticsAcquireRelease);                                \
+            const bool ticket_last = (ticket == dp_arrive_expected - 1u);                                              \
+            if (ticket_last) {                                                                                         \
+                atomicStore(dp_arrival_u32(dp_arrive_counter).v, 0u,                                                   \
+                    gl_ScopeDevice, gl_StorageSemanticsBuffer, gl_SemanticsRelease);                                   \
+            }                                                                                                          \
+            seismic_shared_u32[0] = ticket_last ? 1u : 0u;                                                             \
+        }                                                                                                              \
+        barrier();                                                                                                     \
+        out_is_last = (seismic_shared_u32[0] != 0u);                                                                   \
+        if (out_is_last) {                                                                                             \
+            memoryBarrier(gl_ScopeDevice, gl_StorageSemanticsBuffer,                                                   \
+                gl_SemanticsAcquire | gl_SemanticsMakeVisible);                                                        \
+        }                                                                                                              \
+    } while (false)
+
 void delta_product_step() {
     dp_sequential(SEISMIC_TUNE_ROWS);
-}
-
-void delta_product_step_gate() {
-    dp_gate();
+    const uint head = gl_WorkGroupID.x;
+    const uint expected = gl_NumWorkGroups.y * gl_NumWorkGroups.z;
+    const uint64_t counter = SEISMIC_PTR(SEISMIC_BUFFER_SCRATCH_ARRIVALS) + uint64_t(head) * 4ul;
+    DP_ARRIVE_LAST(counter, expected, is_last);
+    if (!is_last)
+        return;
+    dp_gate_head(head);
 }
