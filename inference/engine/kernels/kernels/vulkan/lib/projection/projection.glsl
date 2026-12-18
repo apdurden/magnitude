@@ -1337,12 +1337,53 @@ void projection_ordered_gemv(const int kind, const bool publish, const uint maxm
                         seismic_div_rn(1.0, sqrt(seismic_div_rn(total_sq, float(k)) + in_.eps));
                 barrier();
                 const float inv = seismic_shared_f32[0];
-                for (uint c = tid; c < k; c += threads) {
-                    const float nw = element_at(in_.norm_kind, in_.norm, uint64_t(c) * in_.norm_stride);
-                    const float val = element_round(in_.act, seismic_shared_f32[64u + c] * inv * nw);
-                    seismic_shared_f32[64u + c] = val;
-                    if (publish && publish_rows)
-                        out_put(pub_out, uint64_t(c) * pub_s1, val);
+                const bool norm_vec = in_.norm_stride == 1ul
+                    && (in_.norm_kind == ELEMENT_F32 ? (in_.norm & 15ul) == 0ul : (in_.norm & 7ul) == 0ul);
+                if (norm_vec) {
+                    const uint k4 = k & ~3u;
+                    for (uint c = tid * 4u; c < k4; c += threads * 4u) {
+                        vec4 nw;
+                        if (in_.norm_kind == ELEMENT_F32) {
+                            nw = element_vec4_at(in_.norm + uint64_t(c) * 4ul);
+                        } else {
+                            const uvec2 w2 = element_uvec2_at(in_.norm + uint64_t(c) * 2ul);
+                            nw = vec4(element_unpack2(in_.norm_kind, w2.x), element_unpack2(in_.norm_kind, w2.y));
+                        }
+                        const float v0 = element_round(in_.act, seismic_shared_f32[64u + c] * inv * nw.x);
+                        const float v1 = element_round(in_.act, seismic_shared_f32[64u + c + 1u] * inv * nw.y);
+                        const float v2 = element_round(in_.act, seismic_shared_f32[64u + c + 2u] * inv * nw.z);
+                        const float v3 = element_round(in_.act, seismic_shared_f32[64u + c + 3u] * inv * nw.w);
+                        seismic_shared_f32[64u + c] = v0;
+                        seismic_shared_f32[64u + c + 1u] = v1;
+                        seismic_shared_f32[64u + c + 2u] = v2;
+                        seismic_shared_f32[64u + c + 3u] = v3;
+                        if (publish && publish_rows) {
+                            if (pub_s1 == 1ul) {
+                                out_put2(pub_out, uint64_t(c), v0, v1);
+                                out_put2(pub_out, uint64_t(c + 2u), v2, v3);
+                            } else {
+                                out_put(pub_out, uint64_t(c) * pub_s1, v0);
+                                out_put(pub_out, uint64_t(c + 1u) * pub_s1, v1);
+                                out_put(pub_out, uint64_t(c + 2u) * pub_s1, v2);
+                                out_put(pub_out, uint64_t(c + 3u) * pub_s1, v3);
+                            }
+                        }
+                    }
+                    for (uint c = k4 + tid; c < k; c += threads) {
+                        const float nw = element_at(in_.norm_kind, in_.norm, uint64_t(c));
+                        const float val = element_round(in_.act, seismic_shared_f32[64u + c] * inv * nw);
+                        seismic_shared_f32[64u + c] = val;
+                        if (publish && publish_rows)
+                            out_put(pub_out, uint64_t(c) * pub_s1, val);
+                    }
+                } else {
+                    for (uint c = tid; c < k; c += threads) {
+                        const float nw = element_at(in_.norm_kind, in_.norm, uint64_t(c) * in_.norm_stride);
+                        const float val = element_round(in_.act, seismic_shared_f32[64u + c] * inv * nw);
+                        seismic_shared_f32[64u + c] = val;
+                        if (publish && publish_rows)
+                            out_put(pub_out, uint64_t(c) * pub_s1, val);
+                    }
                 }
                 barrier();
             }

@@ -81,6 +81,47 @@ float SELECT_FN(select_normalized)(const int normalization, float weight, float 
     return weight; \
 }
 
+#define SELECT_DEFINE_RANK_LANES \
+void SELECT_FN(select_rank_at_lanes)(uint64_t logits_base, uint64_t bias_base, uint64_t bias_stride, int score_fn, \
+    uint64_t row, out float my_chosen, out int my_winner) { \
+    const uint lane = SEISMIC_LANE; \
+    const uint held = selection_candidates(SELECT_E, lane); \
+    float score[SELECT_P], ranked[SELECT_P]; \
+    [[unroll]] for (uint i = 0u; i < SELECT_P; ++i) { \
+        score[i] = i < held \
+            ? SELECT_LOGIT_AT(logits_base + (row * uint64_t(SELECT_E) + uint64_t(lane + 32u * i)) * 4ul) \
+            : 0.0; \
+        ranked[i] = score[i]; \
+    } \
+    SELECT_FN(select_scores)(score_fn, score, held); \
+    [[unroll]] for (uint i = 0u; i < SELECT_P; ++i) { \
+        const float key_base = score_fn == SELECT_SIGMOID_LOGIT_BIAS ? ranked[i] : score[i]; \
+        ranked[i] = i < held \
+            ? selection_ranked(key_base + element_f32_at(bias_base + uint64_t(lane + 32u * i) * bias_stride * 4ul)) \
+            : SELECT_EXCLUDED; \
+    } \
+    [[unroll]] for (uint i = 0u; i < SELECT_P; ++i) \
+        if (i < held) \
+            SELECTION_KEY(row, lane + 32u * i, ranked[i]); \
+    float head_r, head_s; \
+    uint head_c; \
+    SELECT_FN(select_lane_max)(ranked, score, lane, 0u, head_r, head_s, head_c); \
+    my_chosen = 0.0; \
+    my_winner = 0; \
+    [[dont_unroll]] for (uint rank = 0u; rank < SELECT_K; ++rank) { \
+        float best; \
+        const int winner = reduce_argmax(head_r, int(head_c) - 1, REDUCE_HIGHER_INDEX, best); \
+        const uint winner_c = uint(winner + 1); \
+        const float winner_score = seismic_shuffle(head_s, uint(winner) % 32u); \
+        if (rank + 1u < SELECT_K && head_c == winner_c) \
+            SELECT_FN(select_lane_max)(ranked, score, lane, winner_c, head_r, head_s, head_c); \
+        if (lane == SELECT_K - 1u - rank) { \
+            my_chosen = winner_score; \
+            my_winner = winner; \
+        } \
+    } \
+}
+
 #define SELECT_DEFINE_RANK_AT \
 void SELECT_FN(select_rank_at)(uint64_t logits_base, uint64_t bias_base, uint64_t bias_stride, int score_fn, \
     uint64_t row, out float chosen[SELECT_K], out int winners[SELECT_K]) { \
@@ -122,4 +163,5 @@ void SELECT_FN(select_rank_at)(uint64_t logits_base, uint64_t bias_base, uint64_
 SELECT_DEFINE_SCORES \
 SELECT_DEFINE_LANE_MAX \
 SELECT_DEFINE_NORMALIZED \
+SELECT_DEFINE_RANK_LANES \
 SELECT_DEFINE_RANK_AT

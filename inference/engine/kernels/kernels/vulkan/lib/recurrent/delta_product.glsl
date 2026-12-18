@@ -79,6 +79,13 @@ uint64_t dp_raw_index(uint64_t row, uint head, uint state_row) {
     return (row * uint64_t(DP_NV) + uint64_t(head)) * uint64_t(DP_DV) + uint64_t(state_row);
 }
 
+#ifndef DP_MIXED_PUT
+#define DP_MIXED_PUT(mixed, idx, val) element_put(ACTIVATION_A, (mixed), (idx), (val))
+#endif
+#ifndef DP_MIXED_AT
+#define DP_MIXED_AT(mixed, idx) element_at(ACTIVATION_A, (mixed), (idx))
+#endif
+
 float dp_projection(dp_inputs in_, uint64_t row, uint64_t column) {
     return element_at(ACTIVATION_A, in_.projection, row * SEISMIC_PROJECTION_STRIDE_0 + column);
 }
@@ -396,7 +403,7 @@ void dp_advance_rows(dp_inputs in_, versions_slot slot, int begin, uint head, ui
                 [[unroll]] for (uint s = 1u; s < DP_MAX_ROWS; ++s)
                     if (s < rows && lane == s)
                         value = outputs[s];
-                element_put(ACTIVATION_A, mixed, dp_raw_index(uint64_t(row), head, first_row + lane), value);
+                DP_MIXED_PUT(mixed, dp_raw_index(uint64_t(row), head, first_row + lane), value);
             }
             if (row + 1 == publish)
                 dp_store_rows(in_, rows, slot.target, head, first_row, state);
@@ -430,7 +437,74 @@ void dp_sequential(const uint rows) {
 #define DP_NORM ELEMENT_OF(SEISMIC_RECURRENT_NORM)
 
 float dp_raw(uint64_t mixed, int covered, uint64_t row, uint head, uint col) {
-    return row < uint64_t(covered) ? element_at(ACTIVATION_A, mixed, dp_raw_index(row, head, col)) : 0.0;
+    return row < uint64_t(covered) ? DP_MIXED_AT(mixed, dp_raw_index(row, head, col)) : 0.0;
+}
+
+void dp_gate_row(dp_inputs in_, uint64_t mixed, int covered, uint64_t row, uint head, bool live) {
+    const uint lane = SEISMIC_LANE;
+    const float eps = element_word_f32(SEISMIC_PARAM_EPSILON);
+    const int gate_fn = int(SEISMIC_PARAM_GATE_FUNCTION);
+    const uint64_t norm = SEISMIC_PTR(SEISMIC_BUFFER_RECURRENT_NORM);
+    const Out gated = SEISMIC_RESULT_0_OUT;
+    const uint64_t at = row * SEISMIC_RESULT_0_STRIDE_0 + uint64_t(head) * SEISMIC_RESULT_0_STRIDE_1;
+#if SEISMIC_STATIC_DV <= 256
+    float pre[8];
+    float squares = 0.0;
+    [[unroll]] for (uint k = 0u; k < 8u; ++k) {
+        const uint c = lane + 32u * k;
+        if (c < DP_DV) {
+            const float m = dp_raw(mixed, covered, row, head, c);
+            const float z = dp_projection(in_, row, uint64_t(DP_GATE) + uint64_t(head) * uint64_t(DP_DV) + uint64_t(c));
+            const float val = m * functions_output_gate(gate_fn, z);
+            pre[k] = val;
+            squares = seismic_fma_rn(val, val, squares);
+        }
+    }
+    squares = seismic_subgroup_sum_f32(squares);
+    const float inverse = inversesqrt(seismic_div_rn(squares, float(DP_DV)) + eps);
+    if (live) {
+        [[unroll]] for (uint k = 0u; k < 8u; ++k) {
+            const uint c = lane + 32u * k;
+            if (c < DP_DV) {
+                const float nw = element_at(DP_NORM, norm,
+                    (uint64_t(head) * uint64_t(DP_DV) + uint64_t(c)) * SEISMIC_RECURRENT_NORM_STRIDE_0);
+                out_put(gated, at + uint64_t(c) * SEISMIC_RESULT_0_STRIDE_2, pre[k] * inverse * nw);
+            }
+        }
+    }
+#else
+    float squares = 0.0;
+    for (uint c = lane; c < DP_DV; c += 32u) {
+        const float m = dp_raw(mixed, covered, row, head, c);
+        const float z = dp_projection(in_, row, uint64_t(DP_GATE) + uint64_t(head) * uint64_t(DP_DV) + uint64_t(c));
+        const float val = m * functions_output_gate(gate_fn, z);
+        squares = seismic_fma_rn(val, val, squares);
+    }
+    squares = seismic_subgroup_sum_f32(squares);
+    const float inverse = inversesqrt(seismic_div_rn(squares, float(DP_DV)) + eps);
+    if (live) {
+        for (uint c = lane; c < DP_DV; c += 32u) {
+            const float m = dp_raw(mixed, covered, row, head, c);
+            const float z = dp_projection(in_, row, uint64_t(DP_GATE) + uint64_t(head) * uint64_t(DP_DV) + uint64_t(c));
+            const float val = m * functions_output_gate(gate_fn, z);
+            const float nw = element_at(DP_NORM, norm,
+                (uint64_t(head) * uint64_t(DP_DV) + uint64_t(c)) * SEISMIC_RECURRENT_NORM_STRIDE_0);
+            out_put(gated, at + uint64_t(c) * SEISMIC_RESULT_0_STRIDE_2, val * inverse * nw);
+        }
+    }
+#endif
+}
+
+void dp_gate_head(uint head) {
+    const dp_inputs in_ = dp_inputs_of();
+    const uint64_t mixed = SEISMIC_PTR(SEISMIC_BUFFER_SCRATCH_MIXED);
+    const int covered = versions_covered_end();
+    bool live;
+    for (uint64_t base = 0ul; seismic_steer(live, base + uint64_t(SEISMIC_SUBGROUP) < SEISMIC_DIM_M);
+         base += uint64_t(SEISMIC_SUBGROUPS)) {
+        const uint64_t row = live ? base + uint64_t(SEISMIC_SUBGROUP) : SEISMIC_DIM_M - 1ul;
+        dp_gate_row(in_, mixed, covered, row, head, live);
+    }
 }
 
 void dp_gate() {

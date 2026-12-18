@@ -1222,16 +1222,14 @@ native delta_product_step for cuda from "cuda/delta_product_step.cu":
 
 native delta_product_step for vulkan from "vulkan/delta_product_step.comp":
     static (NK, NV, DK, DV, P, C)
-    params (ROWS in [2, 4] default 2, WARPS in [4, 8] default 4)
+    params (ROWS in [2, 4] default 2, WARPS in [4, 8] default 8)
     where DK % 32 == 0 and DK <= 256 and DV % (ROWS * WARPS) == 0 and C <= 8 and P >= 1 and P <= 4 and (8 * ((1 + P) * DK + P * ROWS * WARPS) + 8 * (1 + P)) * 4 <= device.shared_bytes_per_group
     scratch mixed bytes (M * NV * DV * 4)
+    scratch arrivals bytes (NV * 4) sync
     launch delta_product_step:
         threadgroups (NV, DV / (ROWS * WARPS), B)
         threads_per_threadgroup (WARPS * 32, 1, 1)
         shared_bytes ((8 * ((1 + P) * DK + P * ROWS * WARPS) + 8 * (1 + P)) * 4)
-    launch delta_product_step_gate:
-        threadgroups (NV, ceil_div(M, 2), 1)
-        threads_per_threadgroup (64, 1, 1)
 
 native delta_product_step for cpu from "cpu/delta_product_step.rs":
     params (ROWS in [32, 16, 64] default 32)

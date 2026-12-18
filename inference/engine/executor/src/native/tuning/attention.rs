@@ -919,6 +919,20 @@ impl AttentionMix {
         }
     }
 
+    /// The longest visible history length a decode kernel of this mix can
+    /// actually attend to: unlike WorkList prefill (which scans a bitmap over
+    /// the full context), decode receives compacted selected spans holding at
+    /// most `(top + 1) * block - 1` keys even when `Scored`.
+    fn decode_context_window(&self) -> Option<u64> {
+        match self.selection {
+            AttentionSelection::Unscored(selection) | AttentionSelection::Scored(selection) => {
+                let limit = AttentionSelection::unscored_history_limit(selection);
+                Some(self.window.map_or(limit, |window| window.min(limit)))
+            }
+            AttentionSelection::None => self.window,
+        }
+    }
+
     /// The prefill's WorkList bitmap words `B`: 0 for a read of every
     /// visible row.
     fn words(&self) -> u64 {
@@ -1814,9 +1828,15 @@ macro_rules! mix_entry {
                             .map(|sequences| across_sequences(point, sequences))
                     })
                     .collect::<Vec<_>>();
+                let decode_only = rows.iter().all(|point| point.rows <= VERIFY_ROWS);
+                let window = if decode_only {
+                    self.0.decode_context_window()
+                } else {
+                    self.0.context_window()
+                };
                 with_contexts(
                     limits,
-                    self.0.context_window(),
+                    window,
                     rows.into_iter().chain(across).collect(),
                 )
             }
