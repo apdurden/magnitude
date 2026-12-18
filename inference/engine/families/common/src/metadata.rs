@@ -71,6 +71,7 @@ pub struct Metadata<'a> {
     prefix: String,
     accounted: RefCell<HashSet<String>>,
     ignored_prefixes: RefCell<Vec<String>>,
+    layer_bound: Option<u64>,
 }
 
 impl<'a> Metadata<'a> {
@@ -83,7 +84,17 @@ impl<'a> Metadata<'a> {
             prefix: format!("{architecture}."),
             accounted: RefCell::new(HashSet::new()),
             ignored_prefixes: RefCell::new(Vec::new()),
+            layer_bound: None,
         }
+    }
+
+    /// Overrides the per-layer array length bound (default: stored tensor count)
+    /// for companion packages such as a separate MTP head whose `block_count`
+    /// equals `trunk_blocks + 1` while only storing the final prediction block's
+    /// tensors. Callers must pass a bound already validated against the target.
+    pub fn with_layer_bound(mut self, bound: u64) -> Self {
+        self.layer_bound = Some(bound);
+        self
     }
 
     pub(crate) fn directory(&self) -> &'a Directory {
@@ -309,7 +320,10 @@ impl<'a> Metadata<'a> {
         layers: u64,
         read: impl Fn(Element<'a>) -> Option<T>,
     ) -> Result<Option<Vec<T>>, HeaderError> {
-        if layers > self.directory.tensors.len() as u64 {
+        let limit = self
+            .layer_bound
+            .unwrap_or(self.directory.tensors.len() as u64);
+        if layers > limit {
             return Err(self.malformed(
                 key,
                 "a layer count not exceeding the stored tensor count",
