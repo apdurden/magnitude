@@ -1488,6 +1488,12 @@ fn stored_directory(
             return Err(invalid(format!("misaligned tensor {name:?}")));
         }
         let nbytes = stored_bytes(name, &shape, encoding)?;
+        // Upstream llama.cpp (#31845) always writes n_dims = GGML_MAX_DIMS (4),
+        // padding unused outer GGML axes with 1. Strip trailing unit GGML axes
+        // down to rank 1 so logical shapes match canonical tensor rank.
+        while shape.len() > 1 && shape.last() == Some(&1) {
+            shape.pop();
+        }
         shape.reverse();
         if tensor.offset < prev_offset {
             offsets_sorted = false;
