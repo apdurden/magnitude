@@ -770,6 +770,37 @@ fn separate_mtp_head_supports_pr35028_and_compact_layouts() {
     assert!(inspect_head(&flash_mtp, &target).is_err());
 }
 
+#[test]
+fn separate_mtp_head_supports_deep_trunk_pr35028_layout() {
+    // Real NemoChonk Nano has 40 trunk blocks (`block_count = 41`) while its
+    // standalone MTP GGUF stores only `blk.40.*` (~35 tensors < 41).
+    let mut pattern = Vec::with_capacity(40);
+    for idx in 0..40 {
+        let kv = if matches!(idx, 3 | 7 | 12 | 17 | 22 | 27 | 32 | 36) { 1 } else { 0 };
+        let (dense_ff, exp_ff) = if matches!(idx, 0 | 1 | 38 | 39) {
+            (NANO.dense_ff, 0)
+        } else if matches!(idx, 2 | 6 | 11 | 16 | 21 | 26 | 31 | 35) {
+            (0, 0)
+        } else {
+            (0, NANO.exp_ff)
+        };
+        pattern.push((kv, dense_ff, exp_ff));
+    }
+    let target_dir = build_target(&NANO, &pattern, false);
+    let target = inspect_components(&target_dir, None, test_identity(40, false)).unwrap();
+    assert_eq!(target.decoder.blocks.len(), 40);
+
+    let mtp = build_separate_mtp(&NANO, Some(40), false);
+    assert!(
+        mtp.tensors.len() < 41,
+        "test must exercise block_count (41) > stored tensor count ({})",
+        mtp.tensors.len()
+    );
+    let head = inspect_head(&mtp, &target).unwrap();
+    assert_eq!(head.component, HeadComponent::Draft);
+    assert_eq!(head.blocks.len(), 1);
+}
+
 struct TestMarkers;
 impl MarkerTokens for TestMarkers {
     fn marker(&self, text: &str) -> Result<TokenId, magnitude_family_contracts::FamilyError> {

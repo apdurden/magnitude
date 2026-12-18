@@ -87,8 +87,8 @@ pub fn inspect_head(draft: &Directory, target: &ModelDefinition) -> Result<Head,
         ));
     }
 
-    let m = Metadata::new(draft, FAMILY_ID);
     let decoder = &target.decoder;
+    let m = Metadata::new(draft, FAMILY_ID).with_layer_bound(decoder.blocks.len() as u64 + 1);
     if let Some(vocab_size) = m.optional_integer("vocab_size")? {
         if vocab_size != decoder.vocabulary {
             return Err(FamilyError::mismatch(format!(
