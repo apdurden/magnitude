@@ -15,10 +15,11 @@
             && streaming_left_absent(SEISMIC_PTR(SEISMIC_BUFFER_STEP), SEISMIC_STEP_STRIDE_0,                   \
                 SEISMIC_PTR(SEISMIC_BUFFER_ROUTING), SEISMIC_ROUTING_STRIDE_0, SEISMIC_ROUTING_STRIDE_1,        \
                 uint(SEISMIC_DIM_FLIGHT), uint(SEISMIC_DIM_P), (c))))
+#define PACKETS_CONFIG_STAGED_TABLES 1
 #include "lib/routed/down.glsl"
 
-void routed_down_project_summed() { routed_down_publish(); }
+void routed_down_project_summed() { packets_stage_tables(); routed_down_publish(); }
 void routed_down_project_gather() { routed_down_gather_worklist(); }
-void routed_down_project_gathered2() { routed_down_gathered_bounded(2u); }
-void routed_down_project_gathered4() { routed_down_gathered_bounded(4u); }
-void routed_down_project_gathered8() { routed_down_gathered_bounded(8u); }
+void routed_down_project_gathered2() { packets_stage_tables(); routed_down_gathered_bounded(2u); }
+void routed_down_project_gathered4() { packets_stage_tables(); routed_down_gathered_bounded(4u); }
+void routed_down_project_gathered8() { packets_stage_tables(); routed_down_gathered_bounded(8u); }

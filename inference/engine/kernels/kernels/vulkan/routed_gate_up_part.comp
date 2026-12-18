@@ -33,6 +33,7 @@ int routed_gate_up_routing_source(uint choice) {
         || (int(SEISMIC_PARAM_LATE) == 2 && (source).code >= 0)                                                 \
         || (int(SEISMIC_PARAM_LATE) == 3 && !slab_source_none(source))                                          \
         || (int(SEISMIC_PARAM_LATE) == 1 && !slab_source_none(source) && routed_gate_up_routing_source(c) == -1))
+#define PACKETS_CONFIG_STAGED_TABLES 1
 #include "lib/routed/routed.glsl"
 
 #define ROUTED_GATE_UP_PRODUCT SEISMIC_OUT_PRODUCT
@@ -42,7 +43,7 @@ int routed_gate_up_routing_source(uint choice) {
 #define ROUTED_GATE_UP_SOURCE_ROWS SEISMIC_CONST_SOURCE_ROWS
 #include "lib/routed/gate_up.glsl"
 
-void routed_gate_up_part_choice() { routed_gate_up_rows(gl_WorkGroupID.y, 0ul, 0ul, 1u, 1u); }
+void routed_gate_up_part_choice() { packets_stage_tables(); routed_gate_up_rows(gl_WorkGroupID.y, 0ul, 0ul, 1u, 1u); }
 
 void routed_gate_up_part_gather() {
     const uint per_group = SEISMIC_TUNE_SIMDGROUPS * SEISMIC_TUNE_ROWS * (32u / SEISMIC_TUNE_LANES);
@@ -55,6 +56,6 @@ void routed_gate_up_part_gather() {
         SEISMIC_PTR(SEISMIC_BUFFER_SCRATCH_GATHER_GRID));
 }
 
-void routed_gate_up_part_gathered2() { routed_gate_up_gathered_bounded(2u); }
-void routed_gate_up_part_gathered4() { routed_gate_up_gathered_bounded(4u); }
-void routed_gate_up_part_gathered8() { routed_gate_up_gathered_bounded(8u); }
+void routed_gate_up_part_gathered2() { packets_stage_tables(); routed_gate_up_gathered_bounded(2u); }
+void routed_gate_up_part_gathered4() { packets_stage_tables(); routed_gate_up_gathered_bounded(4u); }
+void routed_gate_up_part_gathered8() { packets_stage_tables(); routed_gate_up_gathered_bounded(8u); }

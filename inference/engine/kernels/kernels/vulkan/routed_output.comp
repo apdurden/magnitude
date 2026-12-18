@@ -22,6 +22,7 @@ layout(buffer_reference, scalar, buffer_reference_align = 4) buffer routed_outpu
         routed_output_coherent_u16(ROUTED_PROJECTED_BASE + ROUTED_PROJECTED_INDEX(m, k, n) * 2ul).v = packed;          \
     } while (false)
 #define KERNEL_A SEISMIC_ELEMENT_A
+#define PACKETS_CONFIG_STAGED_TABLES 1
 #include "lib/routed/output.glsl"
 #include "lib/routed/output_sum.glsl"
 
@@ -58,6 +59,7 @@ layout(buffer_reference, scalar, buffer_reference_align = 4) buffer routed_outpu
     } while (false)
 
 void routed_output_project() {
+    packets_stage_tables();
     routed_output_projection();
     const uint tile = gl_WorkGroupID.x;
     const uint per_group = SEISMIC_TUNE_SIMDGROUPS * OUTPUT_R * (32u / OUTPUT_LANES);
@@ -107,6 +109,6 @@ void routed_output_gathered_join(const uint maxm) {
     }
 }
 
-void routed_output_gathered2() { routed_output_gathered_join(2u); }
-void routed_output_gathered4() { routed_output_gathered_join(4u); }
-void routed_output_gathered8() { routed_output_gathered_join(8u); }
+void routed_output_gathered2() { packets_stage_tables(); routed_output_gathered_join(2u); }
+void routed_output_gathered4() { packets_stage_tables(); routed_output_gathered_join(4u); }
+void routed_output_gathered8() { packets_stage_tables(); routed_output_gathered_join(8u); }
