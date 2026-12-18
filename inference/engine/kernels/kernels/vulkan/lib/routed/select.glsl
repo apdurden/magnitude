@@ -21,6 +21,9 @@
 #define SELECT_SUM_PLUS_EPSILON 2
 #define SELECT_CLAMPED_SUM 3
 #define SELECT_EXCLUDED uintBitsToFloat(0x7fc00000u)
+#ifndef SELECT_LOGIT_AT
+#define SELECT_LOGIT_AT(addr) element_f32_at(addr)
+#endif
 
 #define SELECT_DEFINE_SCORES \
 void SELECT_FN(select_scores)(const int function, inout float values[SELECT_P], const uint held) { \
@@ -86,7 +89,7 @@ void SELECT_FN(select_rank_at)(uint64_t logits_base, uint64_t bias_base, uint64_
     float score[SELECT_P], ranked[SELECT_P]; \
     [[unroll]] for (uint i = 0u; i < SELECT_P; ++i) { \
         score[i] = i < held \
-            ? element_f32_at(logits_base + (row * uint64_t(SELECT_E) + uint64_t(lane + 32u * i)) * 4ul) \
+            ? SELECT_LOGIT_AT(logits_base + (row * uint64_t(SELECT_E) + uint64_t(lane + 32u * i)) * 4ul) \
             : 0.0; \
         ranked[i] = score[i]; \
     } \

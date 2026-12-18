@@ -1769,7 +1769,8 @@ native routed_select for vulkan from "vulkan/routed_select.comp":
     where H % 32 == 0 and E <= device.max_group_threads and K <= E
     project dense single (router) rows rms ordered (router)
     scratch logits bytes (M * E * 4)
-    launch routed_select_select:
+    scratch arrivals bytes (4) sync when M <= VERIFY_ROWS
+    launch routed_select_select when M > VERIFY_ROWS:
         threadgroups (ceil_div(M, 8), 1, 1)
         threads_per_threadgroup (256, 1, 1)
 

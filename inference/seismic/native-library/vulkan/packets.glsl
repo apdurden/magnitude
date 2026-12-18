@@ -536,6 +536,14 @@ bool packets_detail_dense(const int kind) {
 
 bool packets_biased(const int kind) { return PACKETS_DETAIL_OF(kind, PACKETS_DETAIL_BIASED); }
 
+bool packets_is_dense_bf16(const int kind) {
+#if PACKETS_DETAIL_ANY_DENSE
+    return packets_detail_dense(kind) && PACKETS_DETAIL_AXIS(kind, SEISMIC_AXIS_DTYPE) == ELEMENT_BF16;
+#else
+    return false;
+#endif
+}
+
 // Coefficient groups per packet (one per 32 or more elements, two per 16).
 uint packets_groups(const int kind) {
     return packets_detail_dense(kind) ? 1u : 32u / min(32u, uint(PACKETS_DETAIL_AXIS(kind, SEISMIC_AXIS_COEFF_GROUP)));

@@ -5,9 +5,13 @@
 #define KERNEL_W0 SEISMIC_ROUTER
 // The projection's decoding launches stage their weights' tables (`packets.glsl`).
 #define PACKETS_CONFIG_STAGED_TABLES 1
+layout(buffer_reference, scalar, buffer_reference_align = 4) buffer routed_select_coherent_f32 { devicecoherent float v; };
+layout(buffer_reference, scalar, buffer_reference_align = 4) buffer routed_select_arrival_u32 { devicecoherent uint v; };
+#define PROJECTION_ORDERED_STORE(out_, r, col, val)     (routed_select_coherent_f32(SEISMIC_PTR(SEISMIC_BUFFER_SCRATCH_LOGITS) + (uint64_t(r) * SEISMIC_DIM_E + uint64_t(col)) * 4ul).v = (val))
 #include "lib/core/activation.glsl"
 #include "lib/projection/projection.glsl"
 #define SELECT_E uint(SEISMIC_DIM_E)
+#define SELECT_LOGIT_AT(addr) (routed_select_coherent_f32(addr).v)
 #include "lib/routed/selection.glsl"
 
 #define SELECT_NORM ELEMENT_OF(SEISMIC_NORM)
@@ -154,7 +158,46 @@ void routed_select_ordered_stage() {
     }
 }
 
-void routed_select_ordered_gemv() { projection_single_ordered_gemv(); }
+#define ROUTED_SELECT_ARRIVE_LAST(counter_expr, expected_expr, out_is_last)                                            \
+    bool out_is_last;                                                                                                  \
+    do {                                                                                                               \
+        const uint64_t routed_arrive_counter = (counter_expr);                                                         \
+        const uint routed_arrive_expected = (expected_expr);                                                           \
+        memoryBarrier(gl_ScopeDevice, gl_StorageSemanticsBuffer,                                                       \
+            gl_SemanticsRelease | gl_SemanticsMakeAvailable);                                                          \
+        barrier();                                                                                                     \
+        if (SEISMIC_THREAD == 0u) {                                                                                    \
+            const uint ticket = atomicAdd(routed_select_arrival_u32(routed_arrive_counter).v, 1u,                      \
+                gl_ScopeDevice, gl_StorageSemanticsBuffer, gl_SemanticsAcquireRelease);                                \
+            const bool ticket_last = (ticket == routed_arrive_expected - 1u);                                          \
+            if (ticket_last) {                                                                                         \
+                atomicStore(routed_select_arrival_u32(routed_arrive_counter).v, 0u,                                    \
+                    gl_ScopeDevice, gl_StorageSemanticsBuffer, gl_SemanticsRelease);                                   \
+            }                                                                                                          \
+            seismic_shared_u32[0] = ticket_last ? 1u : 0u;                                                             \
+        }                                                                                                              \
+        barrier();                                                                                                     \
+        out_is_last = (seismic_shared_u32[0] != 0u);                                                                   \
+        if (out_is_last) {                                                                                             \
+            memoryBarrier(gl_ScopeDevice, gl_StorageSemanticsBuffer,                                                   \
+                gl_SemanticsAcquire | gl_SemanticsMakeVisible);                                                        \
+        }                                                                                                              \
+    } while (false)
+
+void routed_select_ordered_gemv() {
+    projection_single_ordered_gemv();
+    const uint ord_per = 4u * SEISMIC_TUNE_SIMDGROUPS;
+    const uint tiles = (SELECT_E + ord_per - 1u) / ord_per;
+    ROUTED_SELECT_ARRIVE_LAST(SEISMIC_PTR(SEISMIC_BUFFER_SCRATCH_ARRIVALS), tiles, is_last);
+    if (!is_last)
+        return;
+    bool live;
+    for (uint64_t base = 0ul; seismic_steer(live, base + uint64_t(SEISMIC_SUBGROUP) < SEISMIC_DIM_M);
+         base += SEISMIC_SUBGROUPS) {
+        const uint64_t placed = base + uint64_t(SEISMIC_SUBGROUP);
+        select_select_row(SEISMIC_PTR(SEISMIC_BUFFER_SCRATCH_LOGITS), live ? placed : SEISMIC_DIM_M - 1ul, live);
+    }
+}
 void routed_select_ordered_gemm() { projection_single_ordered_gemm(); }
 
 void routed_select_select() {
