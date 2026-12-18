@@ -1276,6 +1276,60 @@ float projection_ordered_bf16_step64(uvec4 raw, uint u, uint col, float acc) {
     return acc;
 }
 
+// Multi-row (2 <= m <= 4) 64-column BF16 ordered step: shares one 6-shuffle
+// packed BF16 transpose and one weight unpack across all m verification rows.
+void projection_ordered_bf16_step64_4(uvec4 raw, uint u, uint col, uint row_stride, uint m, inout vec4 acc) {
+    const uvec4 t = projection_ordered_transpose8_bf16(raw, u);
+    const float w0 = uintBitsToFloat(t.x << 16u);
+    const float w1 = uintBitsToFloat(t.x & 0xffff0000u);
+    const float w2 = uintBitsToFloat(t.y << 16u);
+    const float w3 = uintBitsToFloat(t.y & 0xffff0000u);
+    const float w4 = uintBitsToFloat(t.z << 16u);
+    const float w5 = uintBitsToFloat(t.z & 0xffff0000u);
+    const float w6 = uintBitsToFloat(t.w << 16u);
+    const float w7 = uintBitsToFloat(t.w & 0xffff0000u);
+    const uint b0 = 64u + col + u;
+    acc.x = seismic_fma_rn(seismic_shared_f32[b0 +  0u], w0, acc.x);
+    acc.x = seismic_fma_rn(seismic_shared_f32[b0 +  8u], w1, acc.x);
+    acc.x = seismic_fma_rn(seismic_shared_f32[b0 + 16u], w2, acc.x);
+    acc.x = seismic_fma_rn(seismic_shared_f32[b0 + 24u], w3, acc.x);
+    acc.x = seismic_fma_rn(seismic_shared_f32[b0 + 32u], w4, acc.x);
+    acc.x = seismic_fma_rn(seismic_shared_f32[b0 + 40u], w5, acc.x);
+    acc.x = seismic_fma_rn(seismic_shared_f32[b0 + 48u], w6, acc.x);
+    acc.x = seismic_fma_rn(seismic_shared_f32[b0 + 56u], w7, acc.x);
+    const uint b1 = b0 + row_stride;
+    acc.y = seismic_fma_rn(seismic_shared_f32[b1 +  0u], w0, acc.y);
+    acc.y = seismic_fma_rn(seismic_shared_f32[b1 +  8u], w1, acc.y);
+    acc.y = seismic_fma_rn(seismic_shared_f32[b1 + 16u], w2, acc.y);
+    acc.y = seismic_fma_rn(seismic_shared_f32[b1 + 24u], w3, acc.y);
+    acc.y = seismic_fma_rn(seismic_shared_f32[b1 + 32u], w4, acc.y);
+    acc.y = seismic_fma_rn(seismic_shared_f32[b1 + 40u], w5, acc.y);
+    acc.y = seismic_fma_rn(seismic_shared_f32[b1 + 48u], w6, acc.y);
+    acc.y = seismic_fma_rn(seismic_shared_f32[b1 + 56u], w7, acc.y);
+    if (m > 2u) {
+        const uint b2 = b1 + row_stride;
+        acc.z = seismic_fma_rn(seismic_shared_f32[b2 +  0u], w0, acc.z);
+        acc.z = seismic_fma_rn(seismic_shared_f32[b2 +  8u], w1, acc.z);
+        acc.z = seismic_fma_rn(seismic_shared_f32[b2 + 16u], w2, acc.z);
+        acc.z = seismic_fma_rn(seismic_shared_f32[b2 + 24u], w3, acc.z);
+        acc.z = seismic_fma_rn(seismic_shared_f32[b2 + 32u], w4, acc.z);
+        acc.z = seismic_fma_rn(seismic_shared_f32[b2 + 40u], w5, acc.z);
+        acc.z = seismic_fma_rn(seismic_shared_f32[b2 + 48u], w6, acc.z);
+        acc.z = seismic_fma_rn(seismic_shared_f32[b2 + 56u], w7, acc.z);
+    }
+    if (m > 3u) {
+        const uint b3 = b1 + 2u * row_stride;
+        acc.w = seismic_fma_rn(seismic_shared_f32[b3 +  0u], w0, acc.w);
+        acc.w = seismic_fma_rn(seismic_shared_f32[b3 +  8u], w1, acc.w);
+        acc.w = seismic_fma_rn(seismic_shared_f32[b3 + 16u], w2, acc.w);
+        acc.w = seismic_fma_rn(seismic_shared_f32[b3 + 24u], w3, acc.w);
+        acc.w = seismic_fma_rn(seismic_shared_f32[b3 + 32u], w4, acc.w);
+        acc.w = seismic_fma_rn(seismic_shared_f32[b3 + 40u], w5, acc.w);
+        acc.w = seismic_fma_rn(seismic_shared_f32[b3 + 48u], w6, acc.w);
+        acc.w = seismic_fma_rn(seismic_shared_f32[b3 + 56u], w7, acc.w);
+    }
+}
+
 void projection_ordered_gemv(const int kind, const bool publish, const uint maxm, projection_prologue in_,
     projection_epilogue out_, projection_weights w, Out pub_out, uint64_t pub_s0, uint64_t pub_s1, bool publish_rows,
     uint m, uint n, uint k, uint local_tile) {
@@ -1477,6 +1531,125 @@ void projection_ordered_gemv(const int kind, const bool publish, const uint maxm
         if (w_row < n && u == 0u)
             PROJECTION_ORDERED_STORE(out_, 0u, w_row, sum);
         return;
+    }
+
+    // Fast multi-row BF16 decode/verify path (2 <= m <= 4, e.g. MTP 1..3 proposals):
+    // stages larger LDS chunks (up to 2048 cols/row for m=2, 1024 for m=4),
+    // keeps only 4 accumulator VGPRs instead of VERIFY_ROWS (16), and pipelines
+    // 4x uvec4 weight reads shared across all m rows (0-ULP bit-exact 8-lane order).
+    if (m <= 4u && packets_is_dense_bf16(kind) && (k & 63u) == 0u && (w.base & 15ul) == 0ul) {
+#if defined(PACKETS_STAGING)
+        const uint reserved4 = packets_reserved_words();
+#else
+        const uint reserved4 = 0u;
+#endif
+        const uint avail4 = SEISMIC_SHARED_U32 - 64u - reserved4;
+        const uint chunk_cap = (avail4 / m) & ~255u;
+        if (chunk_cap >= 256u) {
+            projection_ordered_inverses(in_, m, 0u, 1u, 0u, true, 64u);
+            const bool vec_rms = in_.kind != PROJECTION_ORDERED_SUMMED
+                && in_.x1 == 1ul
+                && (in_.x0 & 3ul) == 0ul
+                && stored_aligned16(in_.x)
+                && in_.norm_stride == 1ul
+                && (in_.norm_kind == ELEMENT_F32 ? (in_.norm & 15ul) == 0ul : (in_.norm & 7ul) == 0ul);
+            vec4 acc4 = vec4(0.0);
+            const uint64_t w_row_base = w.base + uint64_t(w_row) * uint64_t(k) * 2ul;
+            for (uint k0 = 0u; k0 < k; k0 += chunk_cap) {
+                const uint chunk = min(chunk_cap, k - k0);
+                if (vec_rms) {
+                    const uint vecs = chunk >> 2u;
+                    for (uint idx = tid; idx < m * vecs; idx += threads) {
+                        const uint r = idx / vecs;
+                        const uint c = (idx - r * vecs) << 2u;
+                        const uint col = k0 + c;
+                        const uint64_t x_row = uint64_t(projection_row(in_.rows, r)) * in_.x0;
+                        const vec4 xv = stored_vec4_at(in_.x, x_row + uint64_t(col));
+                        vec4 nw;
+                        if (in_.norm_kind == ELEMENT_F32) {
+                            nw = element_vec4_at(in_.norm + uint64_t(col) * 4ul);
+                        } else {
+                            const uvec2 w2 = element_uvec2_at(in_.norm + uint64_t(col) * 2ul);
+                            nw = vec4(element_unpack2(in_.norm_kind, w2.x), element_unpack2(in_.norm_kind, w2.y));
+                        }
+                        const float inv = seismic_shared_f32[r];
+                        const float v0 = element_round(in_.act, xv.x * inv * nw.x);
+                        const float v1 = element_round(in_.act, xv.y * inv * nw.y);
+                        const float v2 = element_round(in_.act, xv.z * inv * nw.z);
+                        const float v3 = element_round(in_.act, xv.w * inv * nw.w);
+                        const uint dst = 64u + r * chunk_cap + c;
+                        seismic_shared_f32[dst + 0u] = v0;
+                        seismic_shared_f32[dst + 1u] = v1;
+                        seismic_shared_f32[dst + 2u] = v2;
+                        seismic_shared_f32[dst + 3u] = v3;
+                        if (publish && publish_rows) {
+                            const uint64_t pdst = uint64_t(r) * pub_s0 + uint64_t(col) * pub_s1;
+                            if (pub_s1 == 1ul) {
+                                out_put2(pub_out, pdst, v0, v1);
+                                out_put2(pub_out, pdst + 2ul, v2, v3);
+                            } else {
+                                out_put(pub_out, pdst, v0);
+                                out_put(pub_out, pdst + pub_s1, v1);
+                                out_put(pub_out, pdst + 2ul * pub_s1, v2);
+                                out_put(pub_out, pdst + 3ul * pub_s1, v3);
+                            }
+                        }
+                    }
+                } else {
+                    for (uint idx = tid; idx < m * chunk; idx += threads) {
+                        const uint r = idx / chunk;
+                        const uint c = idx - r * chunk;
+                        const float val = projection_ordered_at(in_, r, k0 + c, seismic_shared_f32[r]);
+                        seismic_shared_f32[64u + r * chunk_cap + c] = val;
+                        if (publish && publish_rows)
+                            out_put(pub_out, uint64_t(r) * pub_s0 + uint64_t(k0 + c) * pub_s1, val);
+                    }
+                }
+                barrier();
+                if (hw_first_row < n) {
+                    const uint64_t w_base = w_row_base + uint64_t(k0) * 2ul;
+                    uint sub = 0u;
+                    for (; sub + 256u <= chunk; sub += 256u) {
+                        uvec4 r0 = uvec4(0u), r1 = uvec4(0u), r2 = uvec4(0u), r3 = uvec4(0u);
+                        if (w_row < n) {
+                            const uint64_t p = w_base + uint64_t(sub + 8u * u) * 2ul;
+                            r0 = element_uvec4_at(p +   0ul);
+                            r1 = element_uvec4_at(p + 128ul);
+                            r2 = element_uvec4_at(p + 256ul);
+                            r3 = element_uvec4_at(p + 384ul);
+                        }
+                        projection_ordered_bf16_step64_4(r0, u, sub +   0u, chunk_cap, m, acc4);
+                        projection_ordered_bf16_step64_4(r1, u, sub +  64u, chunk_cap, m, acc4);
+                        projection_ordered_bf16_step64_4(r2, u, sub + 128u, chunk_cap, m, acc4);
+                        projection_ordered_bf16_step64_4(r3, u, sub + 192u, chunk_cap, m, acc4);
+                    }
+                    for (; sub < chunk; sub += 64u) {
+                        uvec4 r0 = uvec4(0u);
+                        if (w_row < n)
+                            r0 = element_uvec4_at(w_base + uint64_t(sub + 8u * u) * 2ul);
+                        projection_ordered_bf16_step64_4(r0, u, sub, chunk_cap, m, acc4);
+                    }
+                }
+                barrier();
+            }
+            const float s0 = projection_ordered_combine8(acc4.x);
+            const float s1 = projection_ordered_combine8(acc4.y);
+            if (w_row < n && u == 0u) {
+                PROJECTION_ORDERED_STORE(out_, 0u, w_row, s0);
+                PROJECTION_ORDERED_STORE(out_, 1u, w_row, s1);
+            }
+            if (m > 2u) {
+                const float s2 = projection_ordered_combine8(acc4.z);
+                if (w_row < n && u == 0u)
+                    PROJECTION_ORDERED_STORE(out_, 2u, w_row, s2);
+            }
+            if (m > 3u) {
+                const float s3 = projection_ordered_combine8(acc4.w);
+                if (w_row < n && u == 0u)
+                    PROJECTION_ORDERED_STORE(out_, 3u, w_row, s3);
+            }
+            return;
+        }
     }
 
     projection_ordered_inverses(in_, m, 0u, 1u, 0u, true, 64u);
